@@ -21,10 +21,15 @@ module Capybara
     def with_playwright_element_handle(&block)
       raise ArgumentError.new('block must be given') unless block
 
-      if native.is_a?(::Playwright::ElementHandle)
+      case native
+      when ::Playwright::ElementHandle
         block.call(native)
+      when ::Playwright::Locator
+        # Materialize the locator into a handle on demand (auto-waits for the
+        # element to be attached). The handle is freshly resolved each call.
+        block.call(native.element_handle)
       else
-        raise "#{native.inspect} is not a Playwright::ElementHandle"
+        raise "#{native.inspect} is not a Playwright::ElementHandle or Playwright::Locator"
       end
     end
   end
@@ -111,7 +116,10 @@ module Capybara
         return nil unless @node.is_a?(Capybara::Node::Element)
         return nil unless @node.send(:base).is_a?(Capybara::Playwright::Node)
 
-        @node.send(:base).send(:element)
+        el = @node.send(:base).send(:element)
+        # The handler downstream calls `query_selector_all` on the scope, which
+        # only exists on ElementHandle. Materialize Locators on demand.
+        el.is_a?(::Playwright::Locator) ? el.element_handle : el
       end
 
       def driver

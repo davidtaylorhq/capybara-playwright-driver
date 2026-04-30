@@ -19,6 +19,7 @@ module Capybara
           @default_navigation_timeout = options[:default_navigation_timeout] * 1000
         end
         @internal_logger = options[:logger] || default_logger
+        @use_locators = options[:use_locators] == true
       end
 
       def wait?; true; end
@@ -34,6 +35,7 @@ module Capybara
           callback_on_save_trace: @callback_on_save_trace,
           default_timeout: @default_timeout,
           default_navigation_timeout: @default_navigation_timeout,
+          use_locators: @use_locators,
         )
       end
 

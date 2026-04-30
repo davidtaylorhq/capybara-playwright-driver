@@ -15,7 +15,7 @@ module Capybara
 
       class NoSuchWindowError < StandardError ; end
 
-      def initialize(driver:, internal_logger:, playwright_browser:, page_options:, record_video: false, callback_on_save_trace: nil, default_timeout: nil, default_navigation_timeout: nil)
+      def initialize(driver:, internal_logger:, playwright_browser:, page_options:, record_video: false, callback_on_save_trace: nil, default_timeout: nil, default_navigation_timeout: nil, use_locators: false)
         @driver = driver
         @internal_logger = internal_logger
         @playwright_browser = playwright_browser
@@ -26,7 +26,12 @@ module Capybara
         @callback_on_save_trace = callback_on_save_trace
         @default_timeout = default_timeout
         @default_navigation_timeout = default_navigation_timeout
+        @use_locators = use_locators
         @playwright_page = create_page(create_browser_context)
+      end
+
+      private def node_class
+        @use_locators ? LocatorNode : Node
       end
 
       private def create_browser_context
@@ -107,18 +112,32 @@ module Capybara
 
       def find_xpath(query, **options)
         assert_page_alive {
-          @playwright_page.capybara_current_frame.query_selector_all("xpath=#{query}").map do |el|
-            Node.new(@driver, @internal_logger, @playwright_page, el)
+          if @use_locators
+            locator_to_nodes(@playwright_page.capybara_current_frame.locator("xpath=#{query}"))
+          else
+            @playwright_page.capybara_current_frame.query_selector_all("xpath=#{query}").map do |el|
+              Node.new(@driver, @internal_logger, @playwright_page, el)
+            end
           end
         }
       end
 
       def find_css(query, **options)
         assert_page_alive {
-          @playwright_page.capybara_current_frame.query_selector_all(query).map do |el|
-            Node.new(@driver, @internal_logger, @playwright_page, el)
+          if @use_locators
+            locator_to_nodes(@playwright_page.capybara_current_frame.locator(query))
+          else
+            @playwright_page.capybara_current_frame.query_selector_all(query).map do |el|
+              Node.new(@driver, @internal_logger, @playwright_page, el)
+            end
           end
         }
+      end
+
+      private def locator_to_nodes(locator)
+        n = locator.count
+        return [] if n == 0
+        n.times.map { |i| LocatorNode.new(@driver, @internal_logger, @playwright_page, locator.nth(i)) }
       end
 
       def response_headers
