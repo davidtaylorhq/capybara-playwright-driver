@@ -145,9 +145,7 @@ module Capybara
       private def locator_to_nodes(locator)
         n = locator.count
         return [] if n == 0
-        n.times.map do |i|
-          LocatorNode.new(@driver, @internal_logger, @playwright_page, locator.nth(i), read_timeout: 500)
-        end
+        n.times.map { |i| LocatorNode.new(@driver, @internal_logger, @playwright_page, locator.nth(i)) }
       end
 
       # Build a LocatorNode for the given selector without an upfront existence
