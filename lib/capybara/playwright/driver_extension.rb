@@ -49,6 +49,19 @@ module Capybara
         browser.with_playwright_page(&block)
       end
 
+      # Fast locator helper. Returns a Capybara::Node::Element backed by a
+      # Playwright::Locator, without the upfront `count` existence check that
+      # `find` does. Use it when you know the element will be there and want
+      # to skip the round trip — e.g. in page-object accessors. If the element
+      # doesn't exist (or the selector matches multiple), the failure surfaces
+      # on the first action as a Playwright timeout / strict-mode error
+      # instead of Capybara::ElementNotFound / Capybara::Ambiguous.
+      def locator(selector)
+        node = browser.fast_locator_node(selector)
+        session = Capybara.current_session
+        Capybara::Node::Element.new(session, node, session.document, nil)
+      end
+
       # Start Playwright tracing (doc: https://playwright.dev/docs/api/class-tracing#tracing-start)
       def start_tracing(name: nil, screenshots: false, snapshots: false, sources: false, title: nil)
         # Ensure playwright page is initialized.

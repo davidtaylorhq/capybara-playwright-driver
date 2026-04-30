@@ -15,12 +15,54 @@ module Capybara
     # (`query_selector`, `query_selector_all`, `get_property`, `enabled?`),
     # or because the locator equivalent is more idiomatic.
     class LocatorNode < Node
-      # Locators auto-recover from detached elements on every call, so the
-      # explicit staleness ping that the handle-based Node does is unnecessary
-      # — and harmful, because translating Playwright errors to
-      # StaleReferenceError makes Capybara give up rather than retry.
+      # Patterns identifying transient/stale conditions that should make
+      # Capybara retry the find (which it does for StaleReferenceError, see
+      # Driver#invalid_element_errors) rather than propagate.
+      STALE_ERROR_PATTERNS = [
+        /Element is not attached to the DOM/,
+        /Execution context was destroyed/,
+        /Cannot find context with specified id/,
+        /Unable to adopt element handle/,
+        /adoptNode/,
+        /Shadow DOM element - no XPath/,
+        /Timeout .* exceeded/,
+      ].freeze
+
+      def initialize(driver, internal_logger, page, element, read_timeout: nil)
+        super(driver, internal_logger, page, element)
+        # When set, read methods (visible?, text, value, etc.) materialize the
+        # locator into an ElementHandle with this timeout (ms) before reading.
+        # Used for nodes returned by find_css/find_xpath: those wrap
+        # `parent_locator.nth(i)` which is a forward-reference, not a snapshot
+        # — if the i-th match has gone away, we want to fail fast and let
+        # Capybara retry the find rather than wait the full default timeout.
+        # Actions (click/fill/etc.) bypass this, so they keep full auto-wait.
+        @read_timeout = read_timeout
+      end
+
+      # When @read_timeout is set, materialize the locator into a stable
+      # ElementHandle for the duration of the block. This gives reads
+      # snapshot semantics (matching the original ElementHandle-based driver)
+      # and translates resolution failures to StaleReferenceError so Capybara
+      # retries the outer find_css. When @read_timeout is nil, fall through
+      # to the locator's normal auto-waiting behavior.
       private def assert_element_not_stale(&block)
-        block.call
+        return block.call unless @read_timeout && @element.is_a?(::Playwright::Locator)
+
+        original = @element
+        begin
+          @element = original.element_handle(timeout: @read_timeout)
+        rescue ::Playwright::Error => err
+          raise StaleReferenceError.new(err)
+        end
+        begin
+          block.call
+        rescue ::Playwright::Error => err
+          raise StaleReferenceError.new(err) if STALE_ERROR_PATTERNS.any? { |p| err.message =~ p }
+          raise
+        ensure
+          @element = original
+        end
       end
 
       private def property(name)
@@ -82,7 +124,9 @@ module Capybara
       private def locator_children(locator)
         n = locator.count
         return [] if n == 0
-        n.times.map { |i| LocatorNode.new(@driver, @internal_logger, @page, locator.nth(i)) }
+        n.times.map do |i|
+          LocatorNode.new(@driver, @internal_logger, @page, locator.nth(i), read_timeout: 500)
+        end
       end
     end
   end

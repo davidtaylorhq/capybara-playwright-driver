@@ -36,7 +36,15 @@ module Capybara
 
       private def create_browser_context
         @playwright_browser.new_context(**@page_options).tap do |browser_context|
-          browser_context.default_timeout = @default_timeout if @default_timeout
+          # When use_locators is on, every Locator method auto-resolves the
+          # selector and waits up to the context default. Playwright's default
+          # is 30s, which is far longer than Capybara.default_max_wait_time —
+          # so a transient "no match" state (e.g. mid-iteration over a list
+          # where the DOM mutated) hangs for 30s before failing. Align with
+          # Capybara's wait so failures surface in the expected timeframe.
+          effective_default_timeout =
+            @default_timeout || (@use_locators ? Capybara.default_max_wait_time * 1100 : nil)
+          browser_context.default_timeout = effective_default_timeout if effective_default_timeout
           browser_context.default_navigation_timeout = @default_navigation_timeout if @default_navigation_timeout
           browser_context.on('page', ->(page) {
             unless @playwright_page
@@ -137,7 +145,17 @@ module Capybara
       private def locator_to_nodes(locator)
         n = locator.count
         return [] if n == 0
-        n.times.map { |i| LocatorNode.new(@driver, @internal_logger, @playwright_page, locator.nth(i)) }
+        n.times.map do |i|
+          LocatorNode.new(@driver, @internal_logger, @playwright_page, locator.nth(i), read_timeout: 500)
+        end
+      end
+
+      # Build a LocatorNode for the given selector without an upfront existence
+      # check. The element is resolved lazily on the first action; if it
+      # doesn't exist or matches multiple elements, the failure surfaces as a
+      # Playwright timeout / strict-mode error at action time.
+      def fast_locator_node(selector)
+        LocatorNode.new(@driver, @internal_logger, @playwright_page, @playwright_page.capybara_current_frame.locator(selector))
       end
 
       def response_headers
@@ -392,7 +410,10 @@ module Capybara
       private def unwrap_node(args)
         args.map do |arg|
           if arg.is_a?(Node)
-            arg.send(:element)
+            el = arg.send(:element)
+            # Playwright's evaluate accepts ElementHandle or serializables as
+            # args, but not Locator — materialize lazily.
+            el.is_a?(::Playwright::Locator) ? el.element_handle : el
           else
             arg
           end
